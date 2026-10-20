@@ -123,12 +123,38 @@ class rule implements rule_interface, post_data_check, extend_signup_form, exten
     public function post_data_check(array $data): rule_check_result {
         global $SESSION;
 
-        // If the honeypot field is submitted with data then deny registration.
-        if ($data['rr_' . array_key_first($SESSION->registrationrule_hiddenfield_field)] != '') {
-            return $this->deny(
-                score: $this->get_points(),
-                feedbackmessage: get_string('failuremessage', 'registrationrule_hiddenfield'),
-            );
+        $sessionfield = $SESSION->registrationrule_hiddenfield_field ?? null;
+        $fieldnames = [];
+        if (is_array($sessionfield) && count($sessionfield) === 1) {
+            $key = array_key_first($sessionfield);
+            if (is_string($key) && array_key_exists($key, self::FIELDNAMES)) {
+                $fieldnames[] = 'rr_' . $key;
+            }
+        }
+
+        // Headless/AJAX signup flows do not render the native form and therefore
+        // have no session field. In that case this form-dependent rule is not
+        // applicable. Still inspect any recognised honeypot that was actually
+        // submitted, so losing session state cannot turn a filled trap into an
+        // allowed registration.
+        if ($fieldnames === []) {
+            foreach (array_keys(self::FIELDNAMES) as $key) {
+                $fieldname = 'rr_' . $key;
+                if (array_key_exists($fieldname, $data)) {
+                    $fieldnames[] = $fieldname;
+                }
+            }
+        }
+
+        // If a submitted honeypot contains data then deny registration.
+        foreach ($fieldnames as $fieldname) {
+            $value = $data[$fieldname] ?? '';
+            if (!is_scalar($value) || (string)$value !== '') {
+                return $this->deny(
+                    score: $this->get_points(),
+                    feedbackmessage: get_string('failuremessage', 'registrationrule_hiddenfield'),
+                );
+            }
         }
 
         return $this->allow();
