@@ -84,23 +84,27 @@ class rule implements rule_interface, post_data_check, instance_configurable, ex
      * @return void
      */
     public function extend_form(MoodleQuickForm $mform): void {
-        global $SESSION;
-
-        // If it doesn't exist, set up the initialisation vector and encryption key.
-        if (!isset($SESSION->registrationrule_mintime_encdata)) {
-            $ivlen = openssl_cipher_iv_length(static::CIPHER);
-            $SESSION->registrationrule_mintime_encdata = [
-                'iv' => openssl_random_pseudo_bytes($ivlen),
-                'key' => openssl_random_pseudo_bytes(32),
-            ];
-        }
-
-        // Encrypt a timestamp and add it as a hidden field on the signup form.
-        $encyptedtime = openssl_encrypt(time(), static::CIPHER,
-            $SESSION->registrationrule_mintime_encdata['key'], 0, $SESSION->registrationrule_mintime_encdata['iv']
-        );
+        $encyptedtime = self::create_timestamp();
         $mform->addElement('hidden', 'registrationrule_mintime_time', $encyptedtime);
         $mform->setType('registrationrule_mintime_time', PARAM_RAW);
+    }
+
+    /** Issue the same session-bound token for native and custom signup forms. */
+    public static function create_timestamp(): string {
+        global $SESSION;
+        if (!isset($SESSION->registrationrule_mintime_encdata)) {
+            $SESSION->registrationrule_mintime_encdata = [
+                'iv' => random_bytes(openssl_cipher_iv_length(static::CIPHER)),
+                'key' => random_bytes(32),
+            ];
+        }
+        $encrypted = openssl_encrypt((string) time(), static::CIPHER,
+            $SESSION->registrationrule_mintime_encdata['key'], 0,
+            $SESSION->registrationrule_mintime_encdata['iv']);
+        if ($encrypted === false) {
+            throw new \RuntimeException('Cannot initialise signup time check.');
+        }
+        return $encrypted;
     }
 
     /**
@@ -115,13 +119,22 @@ class rule implements rule_interface, post_data_check, instance_configurable, ex
         // Get the timestamp at the earliest point we can.
         $currenttime = time();
 
-        // Decrypt the submitted timestamp, this should be max 24 chars long.
-        $decryptedtime = openssl_decrypt(substr($data['registrationrule_mintime_time'], 0, 24), static::CIPHER,
-            $SESSION->registrationrule_mintime_encdata['key'], 0, $SESSION->registrationrule_mintime_encdata['iv']
-        );
+        // Custom forms and expired sessions may omit these values. Keep the
+        // existing fallback decision, without warnings or OpenSSL type errors.
+        $token = $data['registrationrule_mintime_time'] ?? null;
+        $encdata = $SESSION->registrationrule_mintime_encdata ?? null;
+        $decryptedtime = false;
+        if (is_string($token) && strlen($token) === 24 && is_array($encdata)
+                && isset($encdata['key'], $encdata['iv'])
+                && is_string($encdata['key']) && strlen($encdata['key']) === 32
+                && is_string($encdata['iv'])
+                && strlen($encdata['iv']) === openssl_cipher_iv_length(static::CIPHER)) {
+            $decryptedtime = openssl_decrypt($token, static::CIPHER,
+                $encdata['key'], 0, $encdata['iv']);
+        }
 
         // If decrypted time is false then perhaps someone messed with the submitted timestamp.
-        if (!$decryptedtime) {
+        if ($decryptedtime === false || !ctype_digit($decryptedtime)) {
             return $this->deny(
                 score: $this->get_fallbackpoints(),
                 feedbackmessage: get_string('fallbackfailuremessage', 'registrationrule_mintime'),

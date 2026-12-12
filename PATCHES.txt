@@ -1,0 +1,17 @@
+Local integration: 23 October 2026
+
+rules/mintime/classes/rule.php exposes create_timestamp() so native Moodle signup
+and the enrol_buynow trial/checkout forms use the same session-bound timing token.
+Missing/malformed tokens or session encryption data keep the existing fallback
+decision, without PHP warnings. Valid but immediate submissions retain the rule's
+normal points. No points, threshold or enforcement setting was changed.
+
+Keep this patch when upgrading the upstream plugin. The paired integration is
+enrol_buynow/classes/checkout/signup_timestamp.php, trial.php and checkout's AJAX
+signup. Run tests/mintime_custom_forms_test.php using Moodle's isolated PHPUnit
+database and verify the rendered token in trial and checkout after deployment.
+
+Production was in monitor mode at deployment. Do not enable enforcement merely
+because warnings disappear: evaluate immediate human submissions and the score
+threshold separately. Failed token creation in the adapter logs an operational
+error and returns the legacy fallback token.
